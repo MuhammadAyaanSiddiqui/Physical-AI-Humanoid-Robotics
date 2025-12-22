@@ -1,0 +1,468 @@
+openapi: 3.0.3
+info:
+  title: RAG Chatbot API
+  description: |
+    REST API for the Integrated RAG Chatbot embedded in the technical book.
+    Supports Full Book Mode (semantic search) and Selected Text Only Mode (grounded Q&A).
+  version: 1.0.0
+  contact:
+    name: API Support
+    email: support@example.com
+
+servers:
+  - url: http://localhost:8000/api/v1
+    description: Local development
+  - url: https://api.your-book.com/api/v1
+    description: Production
+
+tags:
+  - name: chat
+    description: Chat operations
+  - name: session
+    description: Session management
+  - name: admin
+    description: Administrative operations
+  - name: health
+    description: Health checks
+
+paths:
+  /session:
+    post:
+      summary: Create a new chat session
+      description: Creates a new chat session and returns a session ID
+      operationId: createSession
+      tags:
+        - session
+      requestBody:
+        description: Empty request body
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: {}
+      responses:
+        '201':
+          description: Session created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateSessionResponse'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /chat:
+    post:
+      summary: Send a chat message
+      description: Send a question to the chatbot and receive an AI-generated answer
+      operationId: sendChatMessage
+      tags:
+        - chat
+      requestBody:
+        description: Chat request with question and mode
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatRequest'
+      responses:
+        '200':
+          description: Answer generated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatMessageResponse'
+        '400':
+          description: Invalid request (e.g., missing selected_text for selected_text mode)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Unauthorized (invalid session_id)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Rate limit exceeded (30 requests/minute)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Service unavailable (OpenAI/Qdrant/Postgres down)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /chat/history/{session_id}:
+    get:
+      summary: Retrieve chat history
+      description: Get all messages for a session with pagination
+      operationId: getChatHistory
+      tags:
+        - chat
+      parameters:
+        - name: session_id
+          in: path
+          description: Session ID
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          description: Maximum number of messages to return
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: offset
+          in: query
+          description: Number of messages to skip
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Chat history retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatHistoryResponse'
+        '404':
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /admin/ingest:
+    post:
+      summary: Trigger book content ingestion
+      description: Ingest book content from docs/ directory into Qdrant
+      operationId: triggerIngestion
+      tags:
+        - admin
+      requestBody:
+        description: Ingestion options
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngestionRequest'
+      responses:
+        '202':
+          description: Ingestion started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngestionResponse'
+        '403':
+          description: Unauthorized (admin only)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /health:
+    get:
+      summary: Health check
+      description: Check health status of API and dependencies
+      operationId: healthCheck
+      tags:
+        - health
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+        '503':
+          description: Service is degraded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+components:
+  schemas:
+    ChatMode:
+      type: string
+      enum:
+        - full_book
+        - selected_text
+      description: Chat mode (full book semantic search or selected text only)
+
+    ChatRole:
+      type: string
+      enum:
+        - user
+        - assistant
+      description: Message role
+
+    Citation:
+      type: object
+      required:
+        - file
+        - section
+        - url
+      properties:
+        file:
+          type: string
+          description: Chapter/module name
+          example: "Module 1: ROS2 Fundamentals"
+        section:
+          type: string
+          description: Section heading hierarchy
+          example: "Introduction > Getting Started"
+        url:
+          type: string
+          description: Full URL to the cited content
+          example: "/module-1-ros2/introduction#getting-started"
+
+    ChatRequest:
+      type: object
+      required:
+        - session_id
+        - question
+        - mode
+      properties:
+        session_id:
+          type: string
+          format: uuid
+          description: Session ID from /session endpoint
+          example: "550e8400-e29b-41d4-a716-446655440000"
+        question:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          description: User's question
+          example: "How do I install ROS2 on Ubuntu?"
+        mode:
+          $ref: '#/components/schemas/ChatMode'
+        selected_text:
+          type: string
+          nullable: true
+          maxLength: 10000
+          description: User-selected text (required if mode is 'selected_text')
+          example: "ROS2 can be installed using apt packages..."
+
+    ChatMessageResponse:
+      type: object
+      required:
+        - message_id
+        - role
+        - content
+        - created_at
+      properties:
+        message_id:
+          type: string
+          format: uuid
+          description: Unique message identifier
+          example: "660e8400-e29b-41d4-a716-446655440001"
+        role:
+          $ref: '#/components/schemas/ChatRole'
+        content:
+          type: string
+          description: Message content (question or answer)
+          example: "To install ROS2 on Ubuntu, follow these steps..."
+        citations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Citation'
+          nullable: true
+          description: Source citations (only for assistant messages)
+        created_at:
+          type: string
+          format: date-time
+          description: Message timestamp
+          example: "2025-12-20T12:00:00Z"
+
+    CreateSessionResponse:
+      type: object
+      required:
+        - session_id
+        - created_at
+      properties:
+        session_id:
+          type: string
+          format: uuid
+          description: Newly created session ID
+          example: "550e8400-e29b-41d4-a716-446655440000"
+        created_at:
+          type: string
+          format: date-time
+          description: Session creation timestamp
+          example: "2025-12-20T11:00:00Z"
+
+    ChatHistoryResponse:
+      type: object
+      required:
+        - messages
+        - total_count
+      properties:
+        messages:
+          type: array
+          items:
+            type: object
+            required:
+              - message_id
+              - role
+              - content
+              - mode
+              - created_at
+            properties:
+              message_id:
+                type: string
+                format: uuid
+              role:
+                $ref: '#/components/schemas/ChatRole'
+              content:
+                type: string
+              mode:
+                $ref: '#/components/schemas/ChatMode'
+              selected_text:
+                type: string
+                nullable: true
+              citations:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Citation'
+                nullable: true
+              created_at:
+                type: string
+                format: date-time
+          description: Paginated list of messages
+        total_count:
+          type: integer
+          description: Total number of messages in the session
+          example: 42
+
+    IngestionRequest:
+      type: object
+      properties:
+        force_reindex:
+          type: boolean
+          default: false
+          description: Whether to delete existing vectors and re-ingest from scratch
+
+    IngestionResponse:
+      type: object
+      required:
+        - task_id
+        - status
+      properties:
+        task_id:
+          type: string
+          format: uuid
+          description: Task ID for tracking ingestion progress (future use)
+          example: "770e8400-e29b-41d4-a716-446655440002"
+        status:
+          type: string
+          enum:
+            - started
+          description: Ingestion status
+          example: "started"
+
+    HealthResponse:
+      type: object
+      required:
+        - status
+        - dependencies
+      properties:
+        status:
+          type: string
+          enum:
+            - healthy
+            - degraded
+          description: Overall service status
+          example: "healthy"
+        dependencies:
+          type: object
+          required:
+            - openai
+            - qdrant
+            - postgres
+          properties:
+            openai:
+              type: string
+              enum:
+                - connected
+                - error
+              description: OpenAI API connection status
+              example: "connected"
+            qdrant:
+              type: string
+              enum:
+                - connected
+                - error
+              description: Qdrant Cloud connection status
+              example: "connected"
+            postgres:
+              type: string
+              enum:
+                - connected
+                - error
+              description: Neon Postgres connection status
+              example: "connected"
+
+    ErrorResponse:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: object
+          required:
+            - code
+            - message
+          properties:
+            code:
+              type: string
+              description: Error code
+              example: "RATE_LIMIT_EXCEEDED"
+              enum:
+                - VALIDATION_ERROR
+                - SESSION_NOT_FOUND
+                - RATE_LIMIT_EXCEEDED
+                - UNAUTHORIZED
+                - INTERNAL_ERROR
+                - SERVICE_UNAVAILABLE
+            message:
+              type: string
+              description: Human-readable error message
+              example: "You have exceeded 30 requests per minute. Please try again later."
+            details:
+              type: object
+              additionalProperties: true
+              description: Additional error context (optional)
